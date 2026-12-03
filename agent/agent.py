@@ -1,3 +1,4 @@
+
 import os
 from collections.abc import AsyncGenerator, Callable
 from functools import lru_cache
@@ -65,6 +66,15 @@ Specialist delegation rules:
   which city they mean.
 - Do not fabricate current weather information if the
   Weather Specialist or its tool is unavailable.
+
+Response rules:
+- Give clear, concise, and well-structured answers.
+- Answer the user's actual question before adding explanations.
+- Use headings and bullet points when they improve readability.
+- Do not generate execution time, token usage, tool counts,
+  agent execution details, or performance metrics yourself.
+- These metrics are collected by the runtime and displayed
+  separately below the assistant response.
 
 Security rules:
 - Never claim to have queried RLUS data unless a tool
@@ -250,7 +260,6 @@ async def run_agent(
 ) -> AsyncGenerator[Any, None]:
     """Run the agent and yield native LangGraph events plus execution metrics."""
 
-    # Start measuring the complete invocation, including graph construction.
     execution_start = perf_counter()
 
     update_events = 0
@@ -292,7 +301,7 @@ async def run_agent(
                     update_events += 1
                     last_update = payload
 
-                    if payload.get("__interrupt__"):
+                    if isinstance(payload, dict) and payload.get("__interrupt__"):
                         execution_status = "interrupted"
 
                 elif mode == "messages":
@@ -301,7 +310,9 @@ async def run_agent(
                 yield event
 
             execution_metrics = {
-                "total_execution_seconds": round(perf_counter() - execution_start, 3),
+                "total_execution_seconds": round(
+                    perf_counter() - execution_start, 3
+                ),
                 "update_events": update_events,
                 "message_events": message_events,
                 "status": execution_status,
@@ -317,16 +328,16 @@ async def run_agent(
 
     except Exception:
         execution_metrics = {
-            "total_execution_seconds": round(perf_counter() - execution_start, 3),
+            "total_execution_seconds": round(
+                perf_counter() - execution_start, 3
+            ),
             "update_events": update_events,
             "message_events": message_events,
             "status": "failed",
         }
 
-        # Emit failure metrics, then preserve the original exception.
         yield ("execution_metrics", execution_metrics)
         raise
 
     else:
-        # Send metrics as the final event in the stream.
         yield ("execution_metrics", execution_metrics)

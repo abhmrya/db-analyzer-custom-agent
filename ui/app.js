@@ -72,6 +72,8 @@ function newSessionId() {
 }
 
 const state = {
+  lastAssistantMessage: null,
+  pendingExecutionMetrics: null,
   busy: false,
   config: null,
   draft: null,
@@ -518,31 +520,52 @@ function renderMessageText(element, content) {
 
 function appendMessage(role, content, label, { time } = {}) {
   hideEmptyState();
+
   const wrapper = document.createElement("article");
   wrapper.className = `message ${role}`;
+
   const text = document.createElement("div");
   text.className = "message-content";
-  if (role === "assistant") renderMessageText(text, content);
-  else text.textContent = content;
+
+  if (role === "assistant") {
+    renderMessageText(text, content);
+    state.lastAssistantMessage = wrapper;
+  } else {
+    text.textContent = content;
+  }
 
   if (role === "user") {
     wrapper.append(text);
   } else {
     const head = document.createElement("div");
     head.className = "message-head";
+
     const name = document.createElement("span");
     name.className = "message-name";
     name.textContent = messageName(role, label);
+
     const stamp = document.createElement("span");
     stamp.className = "message-time";
     stamp.textContent = time || formatClock();
+
     head.append(name, stamp);
     wrapper.append(head, text);
-    if (role === "assistant") wrapper.append(buildMessageActions(text));
+
+    if (role === "assistant") {
+      wrapper.append(buildMessageActions(text));
+    }
   }
 
   elements.chatLog.append(wrapper);
+
+  // Attach metrics if they arrived before the assistant message.
+  if (role === "assistant" && state.pendingExecutionMetrics) {
+    renderExecutionSummary(state.pendingExecutionMetrics);
+    state.pendingExecutionMetrics = null;
+  }
+
   elements.chatLog.scrollTop = elements.chatLog.scrollHeight;
+
   return { wrapper, text };
 }
 
@@ -584,6 +607,92 @@ function finishDraft(finalText = "") {
   state.draft.wrapper.classList.remove("streaming");
   state.draft = null;
   return true;
+}
+
+function renderExecutionSummary(metrics) {
+  if (!metrics || typeof metrics !== "object") return;
+
+  const wrapper = state.lastAssistantMessage;
+
+  // Metrics arrived before the assistant message.
+  if (!wrapper) {
+    state.pendingExecutionMetrics = metrics;
+    return;
+  }
+
+  // Prevent duplicate summaries.
+  wrapper.querySelector(".execution-summary")?.remove();
+
+  const details = document.createElement("details");
+  details.className = "execution-summary";
+
+  const summary = document.createElement("summary");
+  summary.textContent = "Execution Summary";
+  summary.style.cssText = `
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+  `;
+
+  const content = document.createElement("div");
+  content.style.cssText = `
+    display: grid;
+    gap: 10px;
+    margin-top: 12px;
+  `;
+
+  const rows = [
+    [
+      "Total execution time",
+      metrics.total_execution_seconds != null
+        ? `${Number(metrics.total_execution_seconds).toFixed(3)} seconds`
+        : "Not available",
+    ],
+    ["Status", metrics.status || "Unknown"],
+    ["Update events", metrics.update_events ?? "—"],
+    ["Message events", metrics.message_events ?? "—"],
+    ["Tool calls", metrics.tool_calls ?? metrics.tool_call_count ?? "Not reported"],
+    ["LLM latency", metrics.llm_latency_seconds != null
+      ? `${Number(metrics.llm_latency_seconds).toFixed(3)} seconds`
+      : "Not reported"],
+    ["Input tokens", metrics.input_tokens ?? "Not reported"],
+    ["Output tokens", metrics.output_tokens ?? "Not reported"],
+    ["Total tokens", metrics.total_tokens ?? "Not reported"],
+  ];
+
+  for (const [label, value] of rows) {
+    const row = document.createElement("div");
+
+    row.style.cssText = `
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    `;
+
+    const name = document.createElement("span");
+    name.textContent = label;
+
+    const result = document.createElement("strong");
+    result.textContent = String(value);
+
+    row.append(name, result);
+    content.append(row);
+  }
+
+  details.style.cssText = `
+    margin-top: 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--border, #444);
+    border-radius: 10px;
+    background: var(--surface-secondary, rgba(128,128,128,0.08));
+    font-size: 13px;
+  `;
+
+  details.append(summary, content);
+  wrapper.append(details);
+
+  elements.chatLog.scrollTop = elements.chatLog.scrollHeight;
 }
 
 function toolSummary(message) {
@@ -631,18 +740,44 @@ function handleInterrupt(interrupt) {
 
 function handleEvent(event) {
   addEvent(event?.type || "event", event);
-  if (event?.type === "delta") appendDelta(event.content);
-  if (event?.type === "message") handleAgentMessage(event.message);
-  if (event?.type === "interrupt") handleInterrupt(event);
-  if (event?.type === "run.failed") return;
-  if (event?.error) throw new Error(errorMessage(event.error) || "Agent error");
+
+  if (event?.type === "execution_metrics") {
+    renderExecutionSummary(event.metrics);
+    return;
+  }
+
+  if (event?.type === "delta") {
+    appendDelta(event.content);
+  }
+
+  if (event?.type === "message") {
+    handleAgentMessage(event.message);
+  }
+
+  if (event?.type === "interrupt") {
+    handleInterrupt(event);
+  }
+
+  if (event?.type === "run.failed") {
+    return;
+  }
+
+  if (event?.error) {
+    throw new Error(errorMessage(event.error) || "Agent error");
+  }
 }
 
 function handleOutput(output) {
   for (const item of output || []) {
-    if (item?.type === "interrupt") handleInterrupt(item);
-    else handleAgentMessage(item);
+    if (item?.type === "interrupt") {
+      handleInterrupt(item);
+    } else if (item?.type === "execution_metrics") {
+      renderExecutionSummary(item.metrics);
+    } else {
+      handleAgentMessage(item);
+    }
   }
+
   finishDraft();
 }
 
@@ -1260,10 +1395,20 @@ async function invokeBackground(payload) {
 
 async function dispatch(payload, mode = state.mode) {
   state.lastAssistantText = "";
+  state.lastAssistantMessage = null;
+  state.pendingExecutionMetrics = null;
   state.pendingInterrupt = null;
+
   elements.approvalPanel.hidden = true;
-  if (mode === "streaming") return invokeStreaming(payload);
-  if (mode === "background") return invokeBackground(payload);
+
+  if (mode === "streaming") {
+    return invokeStreaming(payload);
+  }
+
+  if (mode === "background") {
+    return invokeBackground(payload);
+  }
+
   return invokeSync(payload);
 }
 
