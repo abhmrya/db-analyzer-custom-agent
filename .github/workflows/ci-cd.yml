@@ -1,0 +1,103 @@
+
+name: DB Analyzer Agent - CI/CD
+
+on:
+  push:
+    branches:
+      - "**"
+
+  pull_request:
+    branches:
+      - master
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+
+  # ==========================================
+  # JOB 1: CONTINUOUS INTEGRATION
+  # ==========================================
+
+  test:
+    name: Python Tests and Code Quality
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install Dependencies
+        run: uv sync --locked
+
+      - name: Check Python Version
+        run: uv run python --version
+
+      - name: Ruff Lint Check
+        run: uv run ruff check .
+
+      - name: Ruff Format Check
+        run: uv run ruff format --check .
+
+      - name: Python Compilation Check
+        run: uv run python -m compileall -q agent tests
+
+      - name: Run Pytest
+        run: uv run pytest
+
+  # ==========================================
+  # JOB 2: CONTINUOUS DEPLOYMENT
+  # ==========================================
+
+  deploy:
+    name: Deploy Agent to Databricks
+
+    needs: test
+
+    if: >
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/master'
+
+    runs-on: ubuntu-latest
+
+    environment: production
+
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Python and uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install Project Dependencies
+        run: uv sync --locked
+
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Install Agent Bricks CLI
+        run: uv tool install databricks-agentbricks
+
+      - name: Verify Databricks Authentication
+        run: databricks current-user me
+
+      - name: Deploy Agent Bricks Application
+        run: agentbricks deploy

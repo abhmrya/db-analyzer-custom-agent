@@ -197,3 +197,14 @@ local_agent_sessions.db-*
 # Agent Bricks local dev artifacts (`agentbricks dev`)
 .agentbricks/
 app.agentbricksdev.yaml
+
+
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.env
+.env.*
+!.env.example
+.databricks/
