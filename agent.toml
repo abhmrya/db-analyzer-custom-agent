@@ -1,0 +1,24 @@
+schema_version = 1
+
+[agent]
+framework = "langgraph"
+server = "agentbricks"
+deployment_name = "db-analyzer-agent"
+
+[memory_store]
+name = "db-analyzer-custom-agent-memory"
+
+[session_store]
+name = "db-analyzer-custom-agent-sessions"
+
+[tracing]
+experiment_name = "/Shared/agentbricks_traces/db-analyzer-custom-agent"
+[[tools]]
+id = "dbsql"
+auth = "user"
+source = {kind = "mcp", service = "system.ai.dbsql"}
+
+[[tools]]
+id = "genie_one_mcp"
+auth = "user"
+source = {kind = "mcp", service = "system.ai.genie_one_mcp"}
