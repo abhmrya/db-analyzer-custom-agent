@@ -1,10 +1,10 @@
-
 import os
 from collections.abc import AsyncGenerator, Callable
 from functools import lru_cache
 from time import perf_counter
 from typing import Any
 
+from databricks_langchain import DatabricksMultiServerMCPClient
 from databricks.sdk import WorkspaceClient
 from databricks_agentkit import workspace_client, workspace_headers
 from databricks_agentkit.langgraph import (
@@ -141,10 +141,18 @@ async def create_agent_graph(
     workspace_client_for: Callable[[str], WorkspaceClient] | None = None,
 ):
     """Build the Supervisor with tools and specialist agents."""
+    
 
+ 
     mcp = await mcp_tools(
         build_mcp_servers(),
         workspace_client_for=workspace_client_for,
+    )
+
+    print(
+        "[DEBUG] MCP tools discovered:",
+        [item.name for item in mcp],
+        flush=True,
     )
 
     endpoint = model or MODEL
@@ -310,9 +318,7 @@ async def run_agent(
                 yield event
 
             execution_metrics = {
-                "total_execution_seconds": round(
-                    perf_counter() - execution_start, 3
-                ),
+                "total_execution_seconds": round(perf_counter() - execution_start, 3),
                 "update_events": update_events,
                 "message_events": message_events,
                 "status": execution_status,
@@ -328,9 +334,7 @@ async def run_agent(
 
     except Exception:
         execution_metrics = {
-            "total_execution_seconds": round(
-                perf_counter() - execution_start, 3
-            ),
+            "total_execution_seconds": round(perf_counter() - execution_start, 3),
             "update_events": update_events,
             "message_events": message_events,
             "status": "failed",

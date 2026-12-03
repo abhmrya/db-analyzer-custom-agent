@@ -14,9 +14,14 @@ def build_mcp_servers() -> list[DatabricksMCPServer]:
     if not weather_app_name:
         raise RuntimeError("WEATHER_MCP_APP environment variable is not configured.")
 
-    profile = os.getenv("DATABRICKS_CONFIG_PROFILE", "DB_ANALYZER")
+    # Use a local Databricks profile when configured.
+    # In deployed Databricks Apps, use the app's default authentication.
+    profile = os.getenv("DATABRICKS_CONFIG_PROFILE")
 
-    workspace_client = WorkspaceClient(profile=profile)
+    if profile:
+        workspace_client = WorkspaceClient(profile=profile)
+    else:
+        workspace_client = WorkspaceClient()
 
     # Resolve the deployed Weather MCP app.
     weather_app = workspace_client.apps.get(name=weather_app_name)
@@ -26,7 +31,7 @@ def build_mcp_servers() -> list[DatabricksMCPServer]:
             f"Weather MCP app '{weather_app_name}' does not have an available URL."
         )
 
-    # Custom Databricks Apps MCP endpoint uses /mcp.
+    # Connect to the Weather MCP endpoint.
     weather_mcp_url = f"{weather_app.url.rstrip('/')}/mcp"
 
     return [
