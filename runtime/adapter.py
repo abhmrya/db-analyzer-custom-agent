@@ -17,22 +17,28 @@ from agent.agent import recovery_input, run_agent
 def _payload(value: Any) -> dict[str, Any]:
     if isinstance(value, list):
         return {"messages": value}
+
     if not isinstance(value, dict):
         raise ValueError("input must be a message list or an object")
+
     return value
 
 
 def _session_id(context: InvocationContext) -> str:
     value = context.session_id
+
     if not isinstance(value, str) or not value:
         raise ValueError("session_id must be provided as a top-level invocation field")
+
     return value
 
 
 def _actor(payload: dict[str, Any], session_id: str) -> str:
     value = payload.get("actor") or session_id
+
     if not isinstance(value, str) or not value:
         raise ValueError("actor must be a non-empty string")
+
     return value
 
 
@@ -41,6 +47,7 @@ def _agent_input(payload: dict[str, Any]) -> Any:
         return Command(resume=resume)
 
     messages = payload.get("messages") or []
+
     if not isinstance(messages, list):
         raise ValueError("messages must be a list")
 
@@ -125,17 +132,38 @@ async def _invoke_agent(
     ):
         await context.emit(event)
 
-        if event.get("type") in ("message", "interrupt"):
+        if event.get("type") in (
+            "message",
+            "interrupt",
+            "execution_metrics",
+        ):
             outputs.append(event)
 
-    interrupted = bool(outputs and outputs[-1].get("type") == "interrupt")
+    interrupted = any(event.get("type") == "interrupt" for event in outputs)
+
+    metrics = next(
+        (
+            event.get("metrics")
+            for event in reversed(outputs)
+            if event.get("type") == "execution_metrics"
+        ),
+        None,
+    )
+
+    status = (
+        "interrupted"
+        if interrupted
+        else metrics.get("status", "completed")
+        if metrics
+        else "completed"
+    )
 
     return {
         "output": [
             event["message"] if event["type"] == "message" else event
             for event in outputs
         ],
-        "status": "interrupted" if interrupted else "completed",
+        "status": status,
     }
 
 
@@ -151,6 +179,7 @@ async def _serialize_events(
                         "id": item.id,
                         "value": item.value,
                     }
+
                 continue
 
             for node_data in payload.values():
@@ -177,3 +206,9 @@ async def _serialize_events(
 
             except (KeyError, IndexError, TypeError):
                 continue
+
+        elif mode == "execution_metrics":
+            yield {
+                "type": "execution_metrics",
+                "metrics": payload,
+            }
