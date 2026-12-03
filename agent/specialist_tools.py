@@ -1,4 +1,3 @@
-
 """Supervisor-facing tools for DataAgent specialist agents."""
 
 from langchain_core.tools import BaseTool, tool
@@ -14,9 +13,8 @@ def _extract_agent_answer(result: dict) -> str:
     messages = result.get("messages", [])
 
     for message in reversed(messages):
-        if (
-            getattr(message, "type", None) == "ai"
-            and not getattr(message, "tool_calls", None)
+        if getattr(message, "type", None) == "ai" and not getattr(
+            message, "tool_calls", None
         ):
             content = message.content
 

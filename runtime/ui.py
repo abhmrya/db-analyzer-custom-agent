@@ -10,17 +10,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from databricks_agentkit import workspace_client
+from databricks_agentkit.runtime.model_services import list_ai_gateway_model_services
+from databricks_agentkit.runtime.store import runtime_store_is_persistent_environment
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from databricks_agentkit import workspace_client
-from databricks_agentkit.runtime.model_services import list_ai_gateway_model_services
-from databricks_agentkit.runtime.store import runtime_store_is_persistent_environment
-
 _UI_ROOT = Path(__file__).resolve().parent.parent / "ui"
-_INSTANCE_ID = uuid.uuid4().hex[:12]  # identifies this process in the UI
+_INSTANCE_ID = uuid.uuid4().hex[:12]
 _AGENTS_API = "/api/2.0/agents"
 _MESSAGE_ROLES = {
     "ai",
@@ -55,8 +54,8 @@ _USER_HEADERS = ("x-forwarded-email", "x-forwarded-user")
 
 
 def _memory_store() -> str:
-    # Same resolution the agent uses (AGENT_MEMORY_STORE env → agent.toml binding), so the demo
-    # panels reflect exactly the store the agent reads/writes.
+    # Resolve the same store as the agent through the environment or agent.toml.
+    # The demo panels therefore reflect the store the agent actually uses.
     from databricks_agentkit.runtime.tool_manifest import resolve_memory_store
 
     return (resolve_memory_store() or "").strip().strip("/")
@@ -69,11 +68,11 @@ def _session_store() -> str:
 
 
 def _request_actor(request: Request) -> str:
-    """The actor for a demo request — the signed-in user, so the panels show that user's own data.
+    """Return the signed-in user acting on behalf of a demo request.
 
-    Mirrors how the agent resolves its actor (same forwarded-identity headers), so the memory and
-    session views here list exactly what the agent reads/writes for the current user. Falls back to
-    ``"agent"`` locally / when unauthenticated.
+    Mirrors the agent's forwarded-identity headers so memory and session views
+    show the data the agent reads and writes for the current user. Falls back
+    to ``"agent"`` locally or when unauthenticated.
     """
     for header in _USER_HEADERS:
         if value := request.headers.get(header):
@@ -82,7 +81,7 @@ def _request_actor(request: Request) -> str:
 
 
 def _request_session_id(request: Request) -> str:
-    """Read the chat session from the session_id query parameter that demoUrl() sends."""
+    """Read the session_id query parameter sent by demoUrl()."""
     session_id = request.query_params.get("session_id")
     if not session_id:
         raise HTTPException(status_code=400, detail="session_id is required")
@@ -95,27 +94,26 @@ def _is_deployed() -> bool:
     return bool(os.getenv("DATABRICKS_APP_NAME")) and not is_local
 
 
-# Tracing turns on only with both a destination and an experiment, mirroring
-# the runtime tracing setup so the UI card matches what the agent actually does.
+# Tracing requires both a destination and an experiment, matching the runtime.
 _TRACING_DESTINATION_VARS = ("MLFLOW_TRACKING_URI", "MLFLOW_TRACING_DESTINATION")
 
 
 @lru_cache(maxsize=1)
 def _workspace_host() -> str:
-    """Best-effort workspace host for building MLflow links; never raises.
+    """Return the workspace host for MLflow links without raising errors.
 
-    Cached because building a WorkspaceClient blocks on auth, and the async config route calls this
-    on every page load.
+    Cached because WorkspaceClient authentication can block, and the async
+    config route calls this function on every page load.
     """
     try:
         host = workspace_client().config.host or ""
-    except Exception:  # noqa: BLE001 - host is best-effort; a failure must not break the config route
+    except Exception:  # noqa: BLE001 - host lookup must not break the config route
         host = os.getenv("DATABRICKS_HOST", "")
     return host.rstrip("/")
 
 
 def _tracing() -> dict:
-    """Whether MLflow tracing is configured, plus a best-effort link to its experiment."""
+    """Return tracing configuration and a best-effort experiment link."""
     destination = ""
     for var in _TRACING_DESTINATION_VARS:
         if value := os.getenv(var):
@@ -126,7 +124,10 @@ def _tracing() -> dict:
     enabled = bool(destination) and bool(experiment_id or experiment_name)
     url: str | None = None
     if enabled:
-        if destination.startswith(("http://", "https://")) and "databricks" not in destination:
+        if (
+            destination.startswith(("http://", "https://"))
+            and "databricks" not in destination
+        ):
             # A local OSS MLflow server: link into its own UI.
             base = destination.rstrip("/")
             url = f"{base}/#/experiments/{experiment_id}" if experiment_id else base
@@ -142,10 +143,10 @@ def _tracing() -> dict:
 
 
 def _default_model() -> str:
-    """The agent's configured default endpoint (``agent.agent.MODEL``), imported lazily.
+    """Return the configured default endpoint from ``agent.agent.MODEL``.
 
-    Imported inside the function, not at module load, so the light UI import path doesn't pull in the
-    agent stack (matching ``_checkpoint_history`` below).
+    Import inside the function to keep the UI import path lightweight.
+    This matches the lazy import approach used by ``_checkpoint_history``.
     """
     from agent.agent import MODEL
 
@@ -153,29 +154,30 @@ def _default_model() -> str:
 
 
 def _rank_models(default: str, names: list[str]) -> list[str]:
-    """Pin the default first, then every remaining gateway model, without duplicates."""
+    """Pin the default first, then remaining gateway models without duplicates."""
     ordered = [default, *sorted(n for n in names if n != default)]
     seen: set[str] = set()
     return [n for n in ordered if not (n in seen or seen.add(n))]
 
 
 def _discover_chat_models() -> list[str]:
-    """The AI Gateway chat models for the picker: default first, then every listed model.
+    """Return AI Gateway chat models with the default model listed first.
 
-    Best-effort: if listing fails (missing permission, repeated transient errors), fall back to just
-    the default so the picker still works. The default is always present and first.
+    If discovery fails because of permissions or transient errors, fall back
+    to the default model so the picker remains usable.
     """
     default = _default_model()
     try:
         names = list_ai_gateway_model_services(workspace_client())
-    except Exception:  # noqa: BLE001 - a broken listing must not break the whole config endpoint
+    except Exception:  # noqa: BLE001 - model discovery must not break UI config
         names = []
     return _rank_models(default, names)
 
 
-# The framework this overlay's agent.toml declares; load_tools rejects a manifest for another one.
+# Framework declared by agent.toml; load_tools rejects other frameworks.
 _FRAMEWORK = "langgraph"
-# Readable type names for the agent.toml [[tools]] kinds, shown as badges in the Tools pane.
+
+# Readable labels for agent.toml [[tools]] kinds in the Tools pane.
 _TOOL_LABELS = {
     "mcp": "MCP service",
     "uc_function": "UC function",
@@ -183,8 +185,8 @@ _TOOL_LABELS = {
     "genie_agent": "Genie Agent",
     "sandbox": "Sandbox",
 }
-# The `agentbricks tools add` recipes the Tools pane offers to copy (the ones
-# `agentbricks tools list` prints), plus the command that discovers more MCP services.
+
+# The agentbricks tools add recipes offered by the Tools pane, plus discovery.
 _ADD_COMMANDS = (
     {
         "kind": "mcp",
@@ -196,7 +198,11 @@ _ADD_COMMANDS = (
         "label": "Unity Catalog function",
         "command": "agentbricks tools add uc-function catalog.schema.function",
     },
-    {"kind": "genie-one", "label": "Genie One", "command": "agentbricks tools add genie-one"},
+    {
+        "kind": "genie-one",
+        "label": "Genie One",
+        "command": "agentbricks tools add genie-one",
+    },
     {
         "kind": "genie-agent",
         "label": "Genie Agent",
@@ -216,17 +222,19 @@ _ADD_COMMANDS = (
 
 
 def _connected_tools() -> list[dict[str, str]]:
-    """The managed ``[[tools]]`` bindings in agent.toml, in manifest order.
+    """Return managed ``[[tools]]`` bindings in agent.toml manifest order.
 
-    Uses the same parser the adapters use, re-reading agent.toml on every call so a binding added or
-    removed with ``agentbricks tools add``/``remove`` shows up without restarting the app.
+    Uses the adapter's parser and rereads agent.toml on each call, so changes
+    made with ``agentbricks tools add`` or ``remove`` appear without restart.
     """
     from databricks_agentkit.runtime.tool_manifest import load_tools
 
     connected = []
     for tool in load_tools(expected_framework=_FRAMEWORK):
         if tool.kind == "sandbox":
-            source = ", ".join(f"{scope.kind}:{scope.value}" for scope in tool.downscope)
+            source = ", ".join(
+                f"{scope.kind}:{scope.value}" for scope in tool.downscope
+            )
             source = source or tool.service or ""
         else:
             source = tool.service or tool.function or tool.space_id or ""
@@ -236,7 +244,7 @@ def _connected_tools() -> list[dict[str, str]]:
                 "kind": tool.kind,
                 "label": _TOOL_LABELS.get(tool.kind, tool.kind),
                 "source": source,
-                # Unset auth runs as the app, matching the adapters' `tool.auth or "app"`.
+                # Unset auth runs as the app, matching the adapter's default.
                 "auth": tool.auth or "app",
             }
         )
@@ -244,29 +252,33 @@ def _connected_tools() -> list[dict[str, str]]:
 
 
 def _local_tools() -> list[dict[str, str]]:
-    """The Python tools the agent is built with (``agent.tools.all_tools()``), imported lazily."""
+    """Return Python tools registered through ``agent.tools.all_tools()``."""
     from agent.tools import all_tools
 
     local = []
     for tool in all_tools():
         lines = (getattr(tool, "description", "") or "").strip().splitlines()
-        local.append({"name": tool.name, "description": lines[0].strip() if lines else ""})
+        local.append(
+            {"name": tool.name, "description": lines[0].strip() if lines else ""}
+        )
     return local
 
 
 def _tools() -> dict[str, Any]:
-    """The Tools pane payload. Each section fails on its own so one bad source can't hide the rest."""
+    """Build the Tools pane payload, handling errors independently."""
     errors: list[dict[str, str]] = []
     try:
         connected = _connected_tools()
-    except Exception as exc:  # noqa: BLE001 - surface a bad agent.toml in the pane, not as a 500
+    except Exception as exc:  # noqa: BLE001 - report manifest errors in the pane
         connected = []
         errors.append({"section": "connected", "message": str(exc)})
     try:
         local = _local_tools()
-    except Exception as exc:  # noqa: BLE001 - surface a broken agent.tools import in the pane
+    except Exception as exc:  # noqa: BLE001 - report tool import errors in the pane
         local = []
-        errors.append({"section": "local", "message": f"Could not load agent.tools: {exc}"})
+        errors.append(
+            {"section": "local", "message": f"Could not load agent.tools: {exc}"}
+        )
     return {
         "connected": connected,
         "local": local,
@@ -294,7 +306,9 @@ class _ManagedStateClient:
             )
         return result
 
-    def create_memory_entry(self, actor: str, request: MemoryEntryRequest, session_id: str) -> dict:
+    def create_memory_entry(
+        self, actor: str, request: MemoryEntryRequest, session_id: str
+    ) -> dict:
         body = {
             "actor_id": actor,
             "path": request.path,
@@ -303,7 +317,9 @@ class _ManagedStateClient:
         }
         if request.description:
             body["description"] = request.description
-        return self._do("POST", f"{_AGENTS_API}/memory-stores/{_memory_store()}/entries", body=body)
+        return self._do(
+            "POST", f"{_AGENTS_API}/memory-stores/{_memory_store()}/entries", body=body
+        )
 
     def list_memory_entries(self, actor: str, path_prefix: str | None = None) -> dict:
         query = {"actor_id": actor, "page_size": 100}
@@ -362,7 +378,9 @@ class _ManagedStateClient:
             },
         )
 
-    def append_session_items(self, session_id: str, items: list[dict[str, Any]]) -> dict:
+    def append_session_items(
+        self, session_id: str, items: list[dict[str, Any]]
+    ) -> dict:
         return self._do(
             "POST",
             f"{_AGENTS_API}/session-stores/{_session_store()}/sessions/{session_id}/items:append",
@@ -405,7 +423,9 @@ def _require_session() -> None:
     if not _session_store():
         raise HTTPException(
             status_code=503,
-            detail="No session store configured. Run `agentbricks sessions bind <store>`.",
+            detail=(
+                "No session store configured. Run `agentbricks sessions bind <store>`."
+            ),
         )
 
 
@@ -434,7 +454,11 @@ def _chat_session_items(result: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(item, dict):
             continue
         data = item.get("data")
-        if not isinstance(data, dict) or data.get("event_type") or "content" not in data:
+        if (
+            not isinstance(data, dict)
+            or data.get("event_type")
+            or "content" not in data
+        ):
             continue
         role = str(data.get("role") or data.get("type") or "").lower()
         if role in _MESSAGE_ROLES:
@@ -444,7 +468,9 @@ def _chat_session_items(result: dict[str, Any]) -> dict[str, Any]:
 
 def install_ui(app: FastAPI) -> None:
     """Mount the Agent Bricks UI and its runtime control endpoints."""
-    app.mount("/ui-assets", StaticFiles(directory=_UI_ROOT), name="agentbricks-demo-ui-assets")
+    app.mount(
+        "/ui-assets", StaticFiles(directory=_UI_ROOT), name="agentbricks-demo-ui-assets"
+    )
 
     @app.middleware("http")
     async def disable_ui_caching(request: Request, call_next):
@@ -488,7 +514,9 @@ def install_ui(app: FastAPI) -> None:
                 "durable": bool(session_store),
                 "managed": bool(session_store),
                 "history": True,
-                "mode": "Managed Session Store" if session_store else "In-process checkpointer",
+                "mode": "Managed Session Store"
+                if session_store
+                else "In-process checkpointer",
                 "store": session_store or None,
                 "actor": actor,
             },
@@ -502,8 +530,8 @@ def install_ui(app: FastAPI) -> None:
 
     @app.get("/api/demo/models", include_in_schema=False)
     async def demo_models() -> dict:
-        # Model discovery can take several seconds in a large workspace. Keep it separate from the
-        # runtime config so the rest of the UI becomes interactive immediately.
+        # Model discovery may take several seconds in a large workspace.
+        # Keep it separate so the rest of the UI becomes interactive immediately.
         available_models = await asyncio.to_thread(_discover_chat_models)
         return {"default": _default_model(), "available": available_models}
 
@@ -512,7 +540,9 @@ def install_ui(app: FastAPI) -> None:
         return await asyncio.to_thread(_tools)
 
     @app.post("/api/demo/memory/entries", include_in_schema=False)
-    async def create_memory_entry(request: Request, payload: MemoryEntryRequest) -> dict:
+    async def create_memory_entry(
+        request: Request, payload: MemoryEntryRequest
+    ) -> dict:
         _require_memory()
         return await _managed_call(
             _state_client().create_memory_entry,
@@ -527,18 +557,26 @@ def install_ui(app: FastAPI) -> None:
         path_prefix: str | None = Query(default=None),
         actor: str | None = Query(default=None),
     ) -> dict:
-        # The UI can browse another actor's memories by passing ?actor=; default to the viewer.
+        # The UI can browse another actor's memories using ?actor=.
+        # By default, use the current viewer.
         _require_memory()
         return await _managed_call(
-            _state_client().list_memory_entries, actor or _request_actor(request), path_prefix
+            _state_client().list_memory_entries,
+            actor or _request_actor(request),
+            path_prefix,
         )
 
     @app.post("/api/demo/memory/search", include_in_schema=False)
-    async def search_memory_entries(request: Request, payload: MemorySearchRequest) -> dict:
-        # payload.actor lets the UI search another actor's memories; default to the viewer.
+    async def search_memory_entries(
+        request: Request, payload: MemorySearchRequest
+    ) -> dict:
+        # payload.actor allows searching another actor's memories.
+        # By default, use the current viewer.
         _require_memory()
         return await _managed_call(
-            _state_client().search_memory_entries, payload.actor or _request_actor(request), payload
+            _state_client().search_memory_entries,
+            payload.actor or _request_actor(request),
+            payload,
         )
 
     @app.post("/api/demo/sessions", include_in_schema=False)
@@ -579,7 +617,9 @@ def install_ui(app: FastAPI) -> None:
         _require_session()
         session = await _managed_call(_state_client().get_session, session_id)
         if session.get("actor_id") != _request_actor(request):
-            raise HTTPException(status_code=403, detail="Session belongs to another actor.")
+            raise HTTPException(
+                status_code=403, detail="Session belongs to another actor."
+            )
         return JSONResponse(
             {
                 "session_id": session_id,
@@ -591,10 +631,14 @@ def install_ui(app: FastAPI) -> None:
     @app.get("/api/demo/session", include_in_schema=False)
     async def get_session(request: Request) -> dict:
         _require_session()
-        return await _managed_call(_state_client().get_session, _request_session_id(request))
+        return await _managed_call(
+            _state_client().get_session, _request_session_id(request)
+        )
 
     @app.post("/api/demo/session/items", include_in_schema=False)
-    async def append_session_items(request: Request, payload: SessionItemsRequest) -> dict:
+    async def append_session_items(
+        request: Request, payload: SessionItemsRequest
+    ) -> dict:
         _require_session()
         return await _managed_call(
             _state_client().append_session_items,

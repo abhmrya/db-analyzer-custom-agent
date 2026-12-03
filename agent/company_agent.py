@@ -1,9 +1,7 @@
-
 """Company and Finance Specialist Agent for DataAgent."""
 
 from langchain.agents import create_agent
 from langchain_core.tools import BaseTool, tool
-
 
 COMPANY_SYSTEM_PROMPT = """
 You are the DataAgent Company and Finance Specialist.
@@ -39,9 +37,7 @@ def build_company_tools(mcp_tools: list[BaseTool]) -> list[BaseTool]:
     )
 
     if execute_sql is None:
-        raise RuntimeError(
-            "Databricks SQL MCP execute_sql tool was not found."
-        )
+        raise RuntimeError("Databricks SQL MCP execute_sql tool was not found.")
 
     @tool
     async def get_finance_summary(
@@ -66,10 +62,7 @@ def build_company_tools(mcp_tools: list[BaseTool]) -> list[BaseTool]:
 
             safe_department = department.replace("'", "''")
 
-            where_clause = (
-                "\nWHERE LOWER(department) = "
-                f"LOWER('{safe_department}')"
-            )
+            where_clause = f"\nWHERE LOWER(department) = LOWER('{safe_department}')"
 
             total_label = "FILTERED TOTAL"
 
@@ -151,10 +144,7 @@ def build_company_tools(mcp_tools: list[BaseTool]) -> list[BaseTool]:
 
             safe_metric = metric_name.replace("'", "''")
 
-            query += (
-                "\nWHERE LOWER(metric_name) LIKE "
-                f"LOWER('%{safe_metric}%')"
-            )
+            query += f"\nWHERE LOWER(metric_name) LIKE LOWER('%{safe_metric}%')"
 
         query += "\nORDER BY metric_date DESC LIMIT 50"
 

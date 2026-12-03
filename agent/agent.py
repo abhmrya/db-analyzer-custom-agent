@@ -4,18 +4,6 @@ from functools import lru_cache
 from typing import Any
 
 from databricks.sdk import WorkspaceClient
-from databricks_langchain import ChatDatabricks
-from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware
-from langchain.agents.middleware.human_in_the_loop import HITLResponse
-from langgraph.types import Command
-from pydantic import TypeAdapter, ValidationError
-
-from agent.mcps import build_mcp_servers
-from agent.specialist_tools import build_specialist_tools
-
-# Importing the tools package auto-registers every tool module.
-from agent.tools import all_tools
 from databricks_agentkit import workspace_client, workspace_headers
 from databricks_agentkit.langgraph import (
     checkpointer,
@@ -32,21 +20,35 @@ from databricks_agentkit.langgraph.session_store import (
 )
 from databricks_agentkit.runtime.auth import AuthError
 from databricks_agentkit.runtime.tool_manifest import resolve_model_service
+from databricks_langchain import ChatDatabricks
+from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain.agents.middleware.human_in_the_loop import HITLResponse
+from langgraph.types import Command
+from pydantic import TypeAdapter, ValidationError
 
-# A Unity Catalog AI Gateway model service, served from the `system.ai` schema and queried through
-# the gateway (see `use_ai_gateway=True` below). Swap for any `system.ai.*` model service your
-# workspace exposes — the demo chat app's picker lists what's available.
-# `agentbricks experimental models bind` swaps this for a model service you own (wired in by `agentbricks deploy`
-# as AGENT_MODEL_SERVICE_AGENT), so `agentbricks experimental models upgrade` can change the model without a code
-# change.
+from agent.mcps import build_mcp_servers
+from agent.specialist_tools import build_specialist_tools
+
+# Importing the tools package auto-registers every tool module.
+from agent.tools import all_tools
+
+# A Unity Catalog AI Gateway model service, served from the `system.ai` schema
+# and queried through the gateway (see `use_ai_gateway=True` below). Swap for
+# any `system.ai.*` model service your workspace exposes — the demo chat app's
+# picker lists what's available.
+# `agentbricks experimental models bind` swaps this for a model service you
+# own (wired in by `agentbricks deploy` as AGENT_MODEL_SERVICE_AGENT), so
+# `agentbricks experimental models upgrade` can change the model without a
+# code change.
 MODEL = resolve_model_service() or "system.ai.gpt-oss-20b"
 
-# MODEL = "system.ai.gpt-oss-20b"
-
-# Tools that require human approval before they run. Map a tool name to True to allow every decision
-# (approve / edit / reject / respond), or to a config dict to restrict them (see HumanInTheLoopMiddleware).
-# When a listed tool is about to run, the agent pauses and emits an `interrupt` event; the client
-# resumes by sending `resume` with the same session id. Empty this dict to disable approval gating.
+# Tools that require human approval before they run. Map a tool name to True
+# to allow every decision (approve / edit / reject / respond), or to a config
+# dict to restrict them (see HumanInTheLoopMiddleware).
+# When a listed tool is about to run, the agent pauses and emits an `interrupt`
+# event; the client resumes by sending `resume` with the same session id.
+# Empty this dict to disable approval gating.
 REQUIRE_APPROVAL = {"send_message": True}
 
 
@@ -105,42 +107,49 @@ class _RoutedChatDatabricks(ChatDatabricks):
 def _app_workspace_client() -> WorkspaceClient:
     """The App's own client, shared across turns.
 
-    Constructing a WorkspaceClient resolves auth with blocking network calls (and, locally, a
-    `databricks auth token` subprocess). Doing that per turn inside the async graph builder stalls
-    every request on the event loop; the SDK refreshes tokens itself, so one client suffices.
+    Constructing a WorkspaceClient resolves auth with blocking network calls
+    (and, locally, a `databricks auth token` subprocess). Doing that per turn
+    inside the async graph builder stalls every request on the event loop.
+    The SDK refreshes tokens itself, so one client suffices.
     """
     return workspace_client()
 
 
 def configure() -> None:
-    """Wire up global state; call once at server startup (not at import)."""
+    """Wire up global state; call once at server startup, not at import."""
     _check_databricks_auth()
     configure_tracing()
 
 
 def _check_databricks_auth() -> None:
-    """Fail fast at startup with a clear message if Databricks auth isn't configured.
+    """Fail fast at startup with a clear message if Databricks auth
+    isn't configured.
 
-    Without this, a missing/invalid profile only surfaces on the first model call — as a generic SDK
-    error buried in a request traceback. Resolving a WorkspaceClient here validates the same config
-    the model client uses, so the failure is immediate and actionable.
+    Without this, a missing/invalid profile only surfaces on the first
+    model call — as a generic SDK error buried in a request traceback.
+    Resolving a WorkspaceClient here validates the same config the model
+    client uses, so the failure is immediate and actionable.
     """
     try:
         _app_workspace_client()
     except Exception as e:
         profile = os.getenv("DATABRICKS_CONFIG_PROFILE")
         target = (
-            f"profile {profile!r}" if profile else "the DEFAULT profile / DATABRICKS_HOST+TOKEN"
+            f"profile {profile!r}"
+            if profile
+            else "the DEFAULT profile / DATABRICKS_HOST+TOKEN"
         )
         raise RuntimeError(
-            f"Databricks auth is not configured — the agent can't call the model. Tried {target}.\n"
+            "Databricks auth is not configured — the agent can't call "
+            f"the model. Tried {target}.\n"
             "Fix one of:\n"
-            "  • set DATABRICKS_CONFIG_PROFILE in .env to a profile from `databricks auth profiles`, or\n"
-            "  • run `databricks auth login --profile <name>` to create one, or\n"
+            "  • set DATABRICKS_CONFIG_PROFILE in .env to a profile "
+            "from `databricks auth profiles`, or\n"
+            "  • run `databricks auth login --profile <name>` "
+            "to create one, or\n"
             "  • set DATABRICKS_HOST and DATABRICKS_TOKEN in .env.\n"
             f"(underlying error: {e})"
         ) from e
-
 
 
 async def create_agent_graph(
@@ -205,10 +214,11 @@ async def recovery_input(
     actor: str,
     invocation_id: str,
 ) -> Any:
-    """Return the input that should be passed to ``run_agent`` after worker loss.
+    """Return the input to pass to ``run_agent`` after worker loss.
 
-    A checkpoint tagged with this invocation means LangGraph can continue by receiving ``None``.
-    Otherwise recovery replays the original application input.
+    A checkpoint tagged with this invocation means LangGraph can continue
+    by receiving ``None``. Otherwise, recovery replays the original
+    application input.
     """
     checkpoint = await checkpointer().aget_tuple(thread_config(session_id, actor))
     current_invocation_checkpointed = bool(
@@ -217,33 +227,49 @@ async def recovery_input(
     return None if current_invocation_checkpointed else agent_input
 
 
-async def _validate_approval_resume(graph: Any, config: dict, agent_input: Any) -> None:
-    """Reject malformed middleware decisions before LangGraph checkpoints the resume value."""
+async def _validate_approval_resume(
+    graph: Any,
+    config: dict,
+    agent_input: Any,
+) -> None:
+    """Reject malformed decisions before LangGraph checkpoints the resume value."""
     if not isinstance(agent_input, Command) or agent_input.resume is None:
         return
+
     state = await graph.aget_state(config)
     pending = [item for task in state.tasks for item in task.interrupts]
     resume = agent_input.resume
     keyed = isinstance(resume, dict) and any(item.id in resume for item in pending)
+
     for item in pending:
         if not isinstance(item.value, dict) or "review_configs" not in item.value:
-            continue  # Application-defined interrupts keep their native resume contract.
+            # Application-defined interrupts keep their native resume contract.
+            continue
+
         if keyed and item.id not in resume:
             continue
+
         response = resume[item.id] if keyed else resume
+
         try:
             decisions = TypeAdapter(HITLResponse).validate_python(response)["decisions"]
         except ValidationError as error:
             raise AuthError(
-                "INVALID_APPROVAL", "Invalid approval decision payload.", 400
+                "INVALID_APPROVAL",
+                "Invalid approval decision payload.",
+                400,
             ) from error
+
         reviews = item.value["review_configs"]
+
         if len(decisions) != len(reviews) or any(
             decision["type"] not in review["allowed_decisions"]
             for decision, review in zip(decisions, reviews, strict=True)
         ):
             raise AuthError(
-                "INVALID_APPROVAL", "Provide one allowed decision per pending tool call.", 400
+                "INVALID_APPROVAL",
+                "Provide one allowed decision per pending tool call.",
+                400,
             )
 
 
@@ -259,22 +285,36 @@ async def run_agent(
 ) -> AsyncGenerator[Any, None]:
     """Run the agent and yield native LangGraph stream events.
 
-    This is the framework-native entrypoint. It has no dependency on Agent Bricks request or context types,
-    so it can be called from another server, a notebook, or a test harness.
+    This framework-native entrypoint has no dependency on Agent Bricks
+    request or context types, so it can be called from another server,
+    a notebook, or a test harness.
     """
-    # Each interactive resume builds tools from this request's credentials. Only graph state,
-    # never the graph or its credential-bound clients, survives the approval pause.
+    # Each interactive resume builds tools from this request's credentials.
+    # Only graph state, never the graph or its credential-bound clients,
+    # survives the approval pause.
     actor = actor or session_id
+
     if graph is None:
-        graph = await create_agent_graph(actor, model, workspace_client_for=workspace_client_for)
+        graph = await create_agent_graph(
+            actor,
+            model,
+            workspace_client_for=workspace_client_for,
+        )
+
     config = thread_config(session_id, actor)
+
     if invocation_id:
         config["metadata"] = invocation_metadata(invocation_id)
 
     await _validate_approval_resume(graph, config, agent_input)
 
     last_update: Any = None
-    with start_trace(name="invoke", inputs=agent_input, session_id=session_id) as span:
+
+    with start_trace(
+        name="invoke",
+        inputs=agent_input,
+        session_id=session_id,
+    ) as span:
         async for event in graph.astream(
             input=agent_input,
             config=config,
@@ -283,6 +323,8 @@ async def run_agent(
         ):
             if event[0] == "updates":
                 last_update = event[1]
+
             yield event
+
         if span is not None and last_update is not None:
             span.set_outputs(last_update)

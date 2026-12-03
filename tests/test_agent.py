@@ -1,8 +1,9 @@
 """Smoke tests for the agent.
 
-Hermetic tests import only the leaf modules (tools, session store, event serialization) — no
-Databricks auth needed, so they run anywhere. The live test builds the full agent and calls the
-model; it is skipped unless a workspace profile is configured.
+Hermetic tests import only leaf modules (tools, session store, event
+serialization). No Databricks auth is needed, so they run anywhere.
+The live test builds the full agent and calls the model; it is skipped
+unless a workspace profile is configured.
 """
 
 import os
@@ -10,15 +11,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from agent.tools import all_tools
-from langchain_core.tools import BaseTool
-from runtime.adapter import _serialize_events
-
 from databricks_agentkit.langgraph.session_store import (
     checkpointer,
     invocation_metadata,
     thread_config,
 )
+from langchain_core.tools import BaseTool
+
+from agent.tools import all_tools
+from runtime.adapter import _serialize_events
 
 
 def test_tools_autoregister():
@@ -29,7 +30,8 @@ def test_tools_autoregister():
 
 
 def test_gated_tool_is_in_require_approval():
-    # The gated demo tool must exist and be listed for approval, or the HITL demo does nothing.
+    # The gated demo tool must exist and be listed for approval.
+    # Otherwise, the HITL demo does nothing.
     from agent.agent import REQUIRE_APPROVAL
 
     assert REQUIRE_APPROVAL.get("send_message")
@@ -37,7 +39,9 @@ def test_gated_tool_is_in_require_approval():
 
 
 class _FakeInterrupt:
-    def __init__(self, value, id):  # mirrors langgraph.types.Interrupt's `.value` / `.id`
+    def __init__(
+        self, value, id
+    ):  # mirrors langgraph.types.Interrupt's `.value` / `.id`
         self.value, self.id = value, id
 
 
@@ -48,7 +52,11 @@ async def _aiter(events):
 
 @pytest.mark.asyncio
 async def test_serialize_events_relays_interrupt_as_native_event():
-    hitl = {"action_requests": [{"name": "send_message", "args": {"recipient": "x", "body": "y"}}]}
+    hitl = {
+        "action_requests": [
+            {"name": "send_message", "args": {"recipient": "x", "body": "y"}}
+        ]
+    }
     stream = _aiter([("updates", {"__interrupt__": (_FakeInterrupt(hitl, "int-1"),)})])
     events = [e async for e in _serialize_events(stream)]
     assert events == [{"type": "interrupt", "id": "int-1", "value": hitl}]
@@ -71,25 +79,30 @@ def test_chat_model_forwards_account_routing_header(monkeypatch):
     monkeypatch.setenv("DATABRICKS_WORKSPACE_ID", "123456")
     model = _RoutedChatDatabricks(endpoint="test-endpoint")
 
-    assert model._get_client_kwargs()["default_headers"] == {"X-Databricks-Org-Id": "123456"}
+    assert model._get_client_kwargs()["default_headers"] == {
+        "X-Databricks-Org-Id": "123456"
+    }
 
 
 def test_thread_config_from_session_id():
-    # actor_id rides alongside thread_id — the durable saver maps it onto the Session's actor.
+    # actor_id rides alongside thread_id. The durable saver maps it
+    # onto the Session's actor.
     assert thread_config("abc-123") == {
         "configurable": {"thread_id": "abc-123", "actor_id": "abc-123"}
     }
 
 
 def test_thread_config_uses_supplied_actor():
-    # A caller-supplied actor (e.g. the signed-in user) partitions the durable store per user.
+    # A caller-supplied actor (e.g. the signed-in user) partitions
+    # the durable store per user.
     assert thread_config("abc-123", "alice") == {
         "configurable": {"thread_id": "abc-123", "actor_id": "alice"}
     }
 
 
 def test_checkpointer_is_shared(monkeypatch):
-    # In-memory by default (no AGENT_SESSION_STORE); built once and shared so multi-turn works.
+    # In-memory by default (no AGENT_SESSION_STORE).
+    # Built once and shared so multi-turn works.
     import databricks_agentkit.langgraph.session_store as ss
 
     monkeypatch.setattr(ss, "_saver", None)  # reset the process-wide saver
@@ -97,8 +110,9 @@ def test_checkpointer_is_shared(monkeypatch):
 
 
 def test_session_store_selects_durable_saver(monkeypatch):
-    # AGENT_SESSION_STORE must route to the durable Session Store saver, not stay in-memory. Stub the
-    # REST client so it stays hermetic (no network); the saver builds without touching the API.
+    # AGENT_SESSION_STORE must route to the durable Session Store
+    # saver, not stay in-memory. Stub the REST client so it stays
+    # hermetic (no network); the saver builds without touching the API.
     import databricks_agentkit.langgraph.session_store as ss
 
     monkeypatch.setattr(ss, "_saver", None)
@@ -155,10 +169,11 @@ async def test_recovery_replays_input_without_current_checkpoint(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_adapter_calls_same_run_agent_for_invoke_and_recovery(monkeypatch):
-    import agent.agent as agent_module
-    import runtime.adapter as adapter
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import END, START, MessagesState, StateGraph
+
+    import agent.agent as agent_module
+    import runtime.adapter as adapter
 
     calls = []
     builder = StateGraph(MessagesState)
@@ -220,7 +235,11 @@ async def test_agent_responds_end_to_end():
     events = [
         event
         async for event in run_agent(
-            {"messages": [{"role": "user", "content": "Reply with the single word: pong"}]},
+            {
+                "messages": [
+                    {"role": "user", "content": "Reply with the single word: pong"}
+                ]
+            },
             session_id="test-e2e",
             actor="test-actor",
         )

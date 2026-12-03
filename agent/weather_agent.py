@@ -1,9 +1,7 @@
-
 """Weather Specialist Agent for the DataAgent project."""
 
 from langchain.agents import create_agent
 from langchain_core.tools import BaseTool
-
 
 WEATHER_SYSTEM_PROMPT = """
 You are the DataAgent Weather Specialist.
@@ -38,18 +36,12 @@ def build_weather_agent(
     """Create the Weather Specialist using the Weather MCP tool."""
 
     weather_tool = next(
-        (
-            item
-            for item in mcp_tools
-            if item.name == "get_current_weather"
-        ),
+        (item for item in mcp_tools if item.name == "get_current_weather"),
         None,
     )
 
     if weather_tool is None:
-        raise RuntimeError(
-            "Weather MCP get_current_weather tool was not found."
-        )
+        raise RuntimeError("Weather MCP get_current_weather tool was not found.")
 
     weather_agent = create_agent(
         model=model,

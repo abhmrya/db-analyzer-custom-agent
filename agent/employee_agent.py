@@ -1,9 +1,7 @@
-
 """Employee Specialist Agent for the DataAgent project."""
 
 from langchain.agents import create_agent
 from langchain_core.tools import BaseTool, tool
-
 
 # ---------------------------------------------------------
 # 1. EMPLOYEE AGENT SYSTEM PROMPT
@@ -63,6 +61,7 @@ RESPONSE FORMAT:
 # 2. EMPLOYEE TOOL BUILDER
 # ---------------------------------------------------------
 
+
 def build_employee_tools(
     mcp_tools: list[BaseTool],
 ) -> list[BaseTool]:
@@ -75,9 +74,7 @@ def build_employee_tools(
     )
 
     if execute_sql is None:
-        raise RuntimeError(
-            "Databricks SQL MCP execute_sql tool was not found."
-        )
+        raise RuntimeError("Databricks SQL MCP execute_sql tool was not found.")
 
     # -----------------------------------------------------
     # 3. LOOKUP EMPLOYEE TOOL
@@ -98,21 +95,16 @@ def build_employee_tools(
 
         # Validate search parameters.
         if (employee_id is None) == (employee_name is None):
-            return (
-                "Provide exactly one parameter: "
-                "employee_id or employee_name."
-            )
+            return "Provide exactly one parameter: employee_id or employee_name."
 
         # Build a safe SQL condition.
         if employee_id is not None:
-
             if employee_id <= 0:
                 return "Employee ID must be a positive integer."
 
             condition = f"employee_id = {employee_id}"
 
         else:
-
             name = employee_name.strip()
 
             if not name or len(name) > 100:
@@ -120,10 +112,7 @@ def build_employee_tools(
 
             safe_name = name.replace("'", "''")
 
-            condition = (
-                "INSTR(LOWER(employee_name), "
-                f"LOWER('{safe_name}')) > 0"
-            )
+            condition = f"INSTR(LOWER(employee_name), LOWER('{safe_name}')) > 0"
 
         # Only approved employee columns are selected.
         query = f"""
@@ -139,9 +128,7 @@ def build_employee_tools(
             LIMIT 20
         """
 
-        result = await execute_sql.ainvoke(
-            {"query": query}
-        )
+        result = await execute_sql.ainvoke({"query": query})
 
         return str(result)
 
@@ -189,9 +176,7 @@ def build_employee_tools(
             OFFSET {offset}
         """
 
-        result = await execute_sql.ainvoke(
-            {"query": query}
-        )
+        result = await execute_sql.ainvoke({"query": query})
 
         return str(result)
 
@@ -205,6 +190,7 @@ def build_employee_tools(
 # ---------------------------------------------------------
 # 5. EMPLOYEE AGENT FACTORY
 # ---------------------------------------------------------
+
 
 def build_employee_agent(
     model,

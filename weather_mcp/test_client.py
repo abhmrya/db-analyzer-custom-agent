@@ -1,4 +1,3 @@
-
 """Test client for the DataAgent Weather MCP server."""
 
 import asyncio
@@ -16,7 +15,6 @@ async def main():
         _,
     ):
         async with ClientSession(read_stream, write_stream) as session:
-
             # Initialize the MCP connection.
             await session.initialize()
             print("\nMCP connection established.")

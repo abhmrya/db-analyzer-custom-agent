@@ -1,4 +1,3 @@
-
 """Open-Meteo Weather MCP Server for DataAgent."""
 
 import os
@@ -6,7 +5,6 @@ from typing import Any
 
 import httpx
 from mcp.server.fastmcp import FastMCP
-
 
 # --------------------------------------------------
 # 1. Server Configuration
@@ -17,16 +15,10 @@ IS_DATABRICKS_APP = bool(os.getenv("DATABRICKS_APP_PORT"))
 
 # Databricks Apps requires 0.0.0.0.
 # Local development uses 127.0.0.1.
-SERVER_HOST = (
-    "0.0.0.0"
-    if IS_DATABRICKS_APP
-    else "127.0.0.1"
-)
+SERVER_HOST = "0.0.0.0" if IS_DATABRICKS_APP else "127.0.0.1"
 
 # Use the assigned Databricks port or local port 8001.
-SERVER_PORT = int(
-    os.getenv("DATABRICKS_APP_PORT", "8001")
-)
+SERVER_PORT = int(os.getenv("DATABRICKS_APP_PORT", "8001"))
 
 
 # --------------------------------------------------
@@ -45,13 +37,9 @@ mcp = FastMCP(
 # 3. Open-Meteo API Configuration
 # --------------------------------------------------
 
-GEOCODING_URL = (
-    "https://geocoding-api.open-meteo.com/v1/search"
-)
+GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 
-FORECAST_URL = (
-    "https://api.open-meteo.com/v1/forecast"
-)
+FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
 REQUEST_TIMEOUT = 15.0
 
@@ -59,6 +47,7 @@ REQUEST_TIMEOUT = 15.0
 # --------------------------------------------------
 # 4. Weather Tool
 # --------------------------------------------------
+
 
 @mcp.tool()
 async def get_current_weather(city: str) -> dict[str, Any]:
@@ -86,7 +75,6 @@ async def get_current_weather(city: str) -> dict[str, Any]:
             timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
         ) as client:
-
             # Step 1: Geocoding - city name to coordinates.
             geo_response = await client.get(
                 GEOCODING_URL,
@@ -144,7 +132,6 @@ async def get_current_weather(city: str) -> dict[str, Any]:
             # Step 3: Return structured weather data.
             return {
                 "success": True,
-
                 "location": {
                     "city": location.get("name"),
                     "region": location.get("admin1"),
@@ -153,34 +140,17 @@ async def get_current_weather(city: str) -> dict[str, Any]:
                     "longitude": location["longitude"],
                     "timezone": weather_data.get("timezone"),
                 },
-
                 "current_weather": {
                     "time": current.get("time"),
-                    "temperature_celsius": current.get(
-                        "temperature_2m"
-                    ),
-                    "feels_like_celsius": current.get(
-                        "apparent_temperature"
-                    ),
-                    "humidity_percent": current.get(
-                        "relative_humidity_2m"
-                    ),
-                    "wind_speed_kmh": current.get(
-                        "wind_speed_10m"
-                    ),
-                    "precipitation_mm": current.get(
-                        "precipitation"
-                    ),
-                    "weather_code": current.get(
-                        "weather_code"
-                    ),
+                    "temperature_celsius": current.get("temperature_2m"),
+                    "feels_like_celsius": current.get("apparent_temperature"),
+                    "humidity_percent": current.get("relative_humidity_2m"),
+                    "wind_speed_kmh": current.get("wind_speed_10m"),
+                    "precipitation_mm": current.get("precipitation"),
+                    "weather_code": current.get("weather_code"),
                     "is_day": current.get("is_day"),
                 },
-
-                "units": weather_data.get(
-                    "current_units", {}
-                ),
-
+                "units": weather_data.get("current_units", {}),
                 "source": "Open-Meteo",
             }
 
@@ -193,10 +163,7 @@ async def get_current_weather(city: str) -> dict[str, Any]:
     except httpx.HTTPStatusError as exc:
         return {
             "success": False,
-            "error": (
-                f"Weather service returned HTTP "
-                f"{exc.response.status_code}."
-            ),
+            "error": (f"Weather service returned HTTP {exc.response.status_code}."),
         }
 
     except httpx.RequestError:
@@ -217,14 +184,8 @@ async def get_current_weather(city: str) -> dict[str, Any]:
 # --------------------------------------------------
 
 if __name__ == "__main__":
+    print(f"Starting DataAgent Weather MCP Server on {SERVER_HOST}:{SERVER_PORT}")
 
-    print(
-        f"Starting DataAgent Weather MCP Server "
-        f"on {SERVER_HOST}:{SERVER_PORT}"
-    )
-
-    print(
-        f"MCP Endpoint: http://{SERVER_HOST}:{SERVER_PORT}/mcp"
-    )
+    print(f"MCP Endpoint: http://{SERVER_HOST}:{SERVER_PORT}/mcp")
 
     mcp.run(transport="streamable-http")
